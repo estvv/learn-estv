@@ -1,9 +1,9 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { RequestHandler } from 'express';
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
-import { hashPassword } from './auth/crypto.js';
 import { importSeeds } from './content/store.js';
 import { openDatabase, type DB } from './db/index.js';
 
@@ -12,21 +12,34 @@ const contentDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'f
 let db: DB;
 let app: ReturnType<typeof createApp>;
 
-async function addUser(username: string, password: string, isAdmin = false) {
-  db.prepare('INSERT INTO users (username, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?)')
-    .run(username, await hashPassword(password), isAdmin ? 1 : 0, Date.now());
+// Accounts of auth-estv, as the single sign-on would answer for them.
+let accounts: Map<string, { is_admin: boolean; allowed: boolean }>;
+
+// Stands for sso('learn'): the signed-in account is the x-test-user header.
+const fakeSso: RequestHandler = (req, _res, next) => {
+  const name = req.get('x-test-user');
+  const account = name ? accounts.get(name) : undefined;
+  if (!account) req.sso = { status: 401, user: null };
+  else if (!account.allowed) req.sso = { status: 403, user: null };
+  else req.sso = { status: 200, user: { id: 1, username: name!, display_name: name!, is_admin: account.is_admin, must_change_password: false } };
+  next();
+};
+
+// An estv account that has already visited learn (its local row exists).
+async function addUser(username: string, _password = '', isAdmin = false) {
+  accounts.set(username, { is_admin: isAdmin, allowed: true });
+  db.prepare("INSERT INTO users (username, password_hash, is_admin, created_at) VALUES (?, '!sso', ?, ?)").run(username, isAdmin ? 1 : 0, Date.now());
 }
 
-async function login(username: string, password: string) {
-  const agent = request.agent(app);
-  await agent.post('/api/auth/login').send({ username, password }).expect(200);
-  return agent;
+async function login(username: string, _password?: string) {
+  return request.agent(app).set('x-test-user', username);
 }
 
 beforeEach(() => {
   db = openDatabase(':memory:');
+  accounts = new Map();
   importSeeds(db, contentDir, () => {});
-  app = createApp(db);
+  app = createApp(db, { sso: fakeSso });
 });
 
 describe('content', () => {
@@ -71,13 +84,19 @@ describe('auth and progress', () => {
     expect(me.body.data).toBeNull();
   });
 
-  it('changes the password and keeps the session', async () => {
-    await addUser('alice', 'generated-pw');
-    const agent = await login('alice', 'generated-pw');
+  it('creates the local account on the first signed-in visit', async () => {
+    accounts.set('alice', { is_admin: false, allowed: true });
+    const agent = await login('alice');
+    expect((await agent.get('/api/auth/me').expect(200)).body.data).toMatchObject({ username: 'alice', is_admin: false });
     await agent.get('/api/progress/piano').expect(200);
-    await agent.post('/api/auth/password').send({ current: 'generated-pw', next: 'my-new-password' }).expect(200);
-    await agent.get('/api/progress/piano').expect(200);
-    await request(app).post('/api/auth/login').send({ username: 'alice', password: 'generated-pw' }).expect(401);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM users WHERE username = 'alice'").get()).toEqual({ n: 1 });
+  });
+
+  it('treats an account without access to learn as a guest', async () => {
+    accounts.set('carol', { is_admin: false, allowed: false });
+    const carol = await login('carol');
+    expect((await carol.get('/api/auth/me').expect(200)).body).toMatchObject({ data: null, denied: true });
+    await carol.get('/api/progress/piano').expect(401);
   });
 
   it('records reviews into FSRS state and step progress', async () => {
@@ -118,14 +137,12 @@ describe('auth and progress', () => {
     await request(app).put('/api/progress/code').send({ step, files: {} }).expect(401);
   });
 
-  it('lets the admin create accounts', async () => {
-    await addUser('admin', 'password123', true);
-    const admin = await login('admin', 'password123');
-    const created = await admin.post('/api/admin/users').send({ username: 'bob' }).expect(201);
-    const bob = await login('bob', created.body.data.password);
-    const me = await bob.get('/api/auth/me').expect(200);
-    expect(me.body.data).toMatchObject({ username: 'bob', is_admin: false });
+  it('follows auth-estv for admin rights', async () => {
+    await addUser('bob');
+    const bob = await login('bob');
     await bob.get('/api/admin/users').expect(403);
+    accounts.set('bob', { is_admin: true, allowed: true });
+    await bob.get('/api/admin/users').expect(200);
   });
 
   it('edits the profile, stores a picture and serves profiles to accounts only', async () => {

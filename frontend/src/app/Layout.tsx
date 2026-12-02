@@ -41,7 +41,7 @@ export function Layout() {
                   <Avatar url={user.avatar_url} name={user.display_name} size="xs" />
                   <span className="hidden text-sm font-medium text-neutral-700 md:inline">{user.display_name}</span>
                 </NavLink>
-                <button type="button" onClick={() => void logout()} title="Déconnexion" aria-label="Déconnexion" className={iconButton}>
+                <button type="button" onClick={logout} title="Déconnexion" aria-label="Déconnexion" className={iconButton}>
                   <LogoutIcon className="h-4.5 w-4.5" />
                 </button>
               </>

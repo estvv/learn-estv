@@ -1,6 +1,6 @@
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
-import express from 'express';
+import express, { type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
 import { loadSession } from './auth/session.js';
@@ -12,7 +12,8 @@ import { contentRoutes } from './routes/content.js';
 import { progressRoutes } from './routes/progress.js';
 import { userRoutes } from './routes/users.js';
 
-export function createApp(db: DB) {
+// `sso` (who is signed in, auth-estv) is replaced in tests.
+export function createApp(db: DB, { sso }: { sso?: RequestHandler } = {}) {
   const app = express();
   // Caddy -> nginx -> here: two proxies in front.
   app.set('trust proxy', 2);
@@ -35,7 +36,7 @@ export function createApp(db: DB) {
     legacyHeaders: false,
     message: { success: false, error: 'Trop de requêtes' },
   }));
-  app.use('/api', loadSession(db));
+  app.use('/api', loadSession(db, sso));
   app.use('/api/auth', authRoutes(db));
   app.use('/api/admin', adminRoutes(db));
   app.use('/api/subjects', contentRoutes(db));

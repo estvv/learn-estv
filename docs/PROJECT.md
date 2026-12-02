@@ -19,8 +19,8 @@ Projet perso : un admin (moi), quelques comptes créés à la main, des invités
 | Rôle | Peut faire |
 |---|---|
 | **Invité** (sans compte) | Voir tout le contenu, faire toutes les activités. Progression dans le `localStorage` du navigateur uniquement. Aucune fonction IA. |
-| **Compte** (créé par l'admin) | Progression sauvegardée en base, séances, stats, éditeur, Mistral. |
-| **Admin** | Idem + gestion des comptes. |
+| **Compte** (compte estv créé par l'admin sur auth.estv.fr, connexion unique) | Progression sauvegardée en base, séances, stats, éditeur, Mistral. |
+| **Admin** | Idem + vue des comptes de learn (création, mots de passe, droits : auth-estv). |
 
 - Auth : identifiant + mot de passe (scrypt), session en cookie httpOnly (pattern de music-estv). Pas d’inscription publique.
 - Tout le contenu est public (visible par les invités).
